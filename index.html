@@ -147,7 +147,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:24px;border-radius:5px;
 
   <section class="panel">
     <div class="panel-head"><span class="tag">02</span><h2>新增形體</h2>
-      <span class="hint">基礎 10×10×10 mm</span></div>
+      <span class="hint">基礎 50×50×50 mm</span></div>
     <div class="panel-body">
       <div class="shape-grid">
         <button class="shape-btn" data-add="cube" type="button"><span class="ico">▣</span>立方體</button>
@@ -654,11 +654,11 @@ function loadAutosave() {
 function newPart(type) {
   counters[type] = (counters[type] || 0) + 1;
   const n = parts.length;
-  const offset = ((n % 5) - 2) * 16;
+  const offset = ((n % 4) - 1.5) * 56;
   return {
     id: uid(), name: TYPE_NAMES[type] + counters[type], type, op: 'add',
-    size: { x: 10, y: 10, z: 10 },
-    pos: { x: offset, y: ((Math.floor(n / 5) % 3) - 1) * 16, z: 5 },
+    size: { x: 50, y: 50, z: 50 },
+    pos: { x: offset, y: ((Math.floor(n / 4) % 3) - 1) * 56, z: 25 },
     rot: { x: 0, y: 0, z: 0 },
   };
 }
@@ -1072,7 +1072,7 @@ buildControls();
 if (!loadAutosave() || !parts.length) {
   parts = [];
   const p = newPart('cube');
-  p.pos = { x: 0, y: 0, z: 5 };
+  p.pos = { x: 0, y: 0, z: 25 };
   parts.push(p);
   selectedId = p.id;
 }
