@@ -79,6 +79,10 @@ input,select{font-family:inherit}
 .op-toggle .btn.on-add{background:linear-gradient(180deg,#1d7a44,#14532d);border-color:#0d3d20;color:#d1fae5}
 .op-toggle .btn.on-sub{background:linear-gradient(180deg,#a02c22,#701c15);border-color:#4d130d;color:#fee2e2}
 .execute{width:100%;padding:14px;font-size:17px;margin-bottom:14px}
+.mode-toggle{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:4px}
+.mode-toggle .btn{padding:12px 4px;font-size:16px}
+.mode-toggle .btn.on-mode{background:linear-gradient(180deg,#ff8c33,#f06800);
+  border-color:#c25400;color:#fff;box-shadow:inset 0 0 0 1px #ffd9b8}
 .group-title{font-size:13px;letter-spacing:2px;color:var(--orange2);margin:14px 0 6px;font-weight:900}
 .ctl{display:grid;grid-template-columns:52px 1fr 86px;align-items:center;gap:10px;margin:7px 0}
 .ctl label{font-size:14px;color:var(--muted);font-weight:700}
@@ -126,7 +130,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:24px;border-radius:5px;
 <div>
   <section class="panel">
     <div class="panel-head"><span class="tag">01</span><h2>預覽</h2>
-      <span class="hint">拖形體移動 · 拖空白旋轉 · 雙指/滾輪縮放</span></div>
+      <span class="hint" id="dragHint">拖形體移動 · 拖空白旋轉視角 · 雙指/滾輪縮放</span></div>
     <div class="stage">
       <canvas id="view"></canvas>
       <span class="corner tl"></span><span class="corner tr"></span>
@@ -172,12 +176,14 @@ input[type=range]::-moz-range-thumb{width:20px;height:24px;border-radius:5px;
           <button class="btn" id="opSub" type="button">－ 鏤空（相消）</button>
         </div>
         <button class="btn primary execute" id="executeBtn" type="button">執行結果（合併成新物件）</button>
-        <div class="group-title">尺寸（mm）</div>
-        <div id="sizeCtls"></div>
-        <div class="group-title">位置（mm）</div>
-        <div id="posCtls"></div>
-        <div class="group-title">旋轉（度）</div>
-        <div id="rotCtls"></div>
+        <div class="group-title">編輯模式</div>
+        <div class="mode-toggle" role="radiogroup" aria-label="編輯模式">
+          <button class="btn on-mode" id="modeMove" type="button" role="radio" aria-checked="true">移動</button>
+          <button class="btn" id="modeScale" type="button" role="radio" aria-checked="false">縮放</button>
+          <button class="btn" id="modeRotate" type="button" role="radio" aria-checked="false">轉向</button>
+        </div>
+        <div class="group-title" id="modeTitle">位置（mm）</div>
+        <div id="axisCtls"></div>
         <div class="row-btns">
           <button class="btn small" id="dupBtn" type="button">複製零件</button>
           <button class="btn small" id="centerBtn" type="button">移到平台中央</button>
@@ -606,6 +612,18 @@ let history = [];
 let counters = {};
 let booleanCache = null;
 let booleanTimer = null;
+let editMode = 'move'; // move 移動 / scale 縮放 / rotate 轉向，共用一組 XYZ 拉桿
+const MODES = {
+  move:   { field: 'pos',  btn: 'modeMove',   title: '位置（mm）', cursor: 'move',
+            hint: '拖形體移動 · 拖空白旋轉視角 · 雙指/滾輪縮放',
+            axes: { x: [-125, 125, 0.5], y: [-125, 125, 0.5], z: [0, 250, 0.5] } },
+  scale:  { field: 'size', btn: 'modeScale',  title: '尺寸（mm）', cursor: 'nwse-resize',
+            hint: '拖形體縮放（右上放大、左下縮小）· 拖空白旋轉視角',
+            axes: { x: [0.5, 250, 0.5], y: [0.5, 250, 0.5], z: [0.5, 250, 0.5] } },
+  rotate: { field: 'rot',  btn: 'modeRotate', title: '旋轉（度）', cursor: 'grab',
+            hint: '拖形體轉向（左右轉 Z 軸、上下轉 X 軸）· 拖空白旋轉視角',
+            axes: { x: [-180, 180, 1], y: [-180, 180, 1], z: [-180, 180, 1] } },
+};
 
 const uid = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const selected = () => parts.find(p => p.id === selectedId) || null;
@@ -777,54 +795,66 @@ function renderPartList() {
     syncControls();
   }
 }
-const CTL_DEFS = [
-  { box: 'sizeCtls', field: 'size', axes: [['x', '寬 X'], ['y', '深 Y'], ['z', '高 Z']], min: 0.5, max: 250, step: 0.5 },
-  { box: 'posCtls', field: 'pos', axes: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], min: -125, max: 250, step: 0.5 },
-  { box: 'rotCtls', field: 'rot', axes: [['x', 'X 軸'], ['y', 'Y 軸'], ['z', 'Z 軸']], min: -180, max: 180, step: 1 },
-];
+// 一組 XYZ 拉桿，依編輯模式（移動/縮放/轉向）切換控制對象
 function buildControls() {
-  for (const def of CTL_DEFS) {
-    const box = $(def.box);
-    box.innerHTML = '';
-    for (const [axis, label] of def.axes) {
-      const row = document.createElement('div');
-      row.className = 'ctl';
-      const min = def.field === 'pos' && axis === 'z' ? 0 : def.min;
-      const max = def.field === 'pos' && axis !== 'z' ? 125 : def.max;
-      row.innerHTML = '<label></label>' +
-        '<input type="range" min="' + min + '" max="' + max + '" step="' + def.step + '">' +
-        '<input type="number" step="' + def.step + '">';
-      row.querySelector('label').textContent = label;
-      const range = row.querySelector('input[type=range]');
-      const num = row.querySelector('input[type=number]');
-      range.dataset.field = def.field; range.dataset.axis = axis;
-      num.dataset.field = def.field; num.dataset.axis = axis;
-      let historyPushed = false;
-      const apply = (val, commit) => {
-        const p = selected(); if (!p) return;
-        const v = parseFloat(val);
-        if (!isFinite(v)) return;
-        if (!historyPushed) { pushHistory(); historyPushed = true; }
-        p[def.field][axis] = def.field === 'size' ? Math.max(0.1, v) : v;
-        range.value = p[def.field][axis];
-        num.value = fmt(p[def.field][axis], 2);
-        draw();
-        scheduleBoolean();
-        renderPartDims();
-        if (commit) { historyPushed = false; autosave(); }
-      };
-      range.addEventListener('input', () => apply(range.value, false));
-      range.addEventListener('change', () => apply(range.value, true));
-      num.addEventListener('change', () => apply(num.value, true));
-      box.appendChild(row);
-    }
+  const box = $('axisCtls');
+  box.innerHTML = '';
+  for (const axis of ['x', 'y', 'z']) {
+    const row = document.createElement('div');
+    row.className = 'ctl';
+    row.innerHTML = '<label>' + axis.toUpperCase() + '</label>' +
+      '<input type="range">' +
+      '<input type="number">';
+    const range = row.querySelector('input[type=range]');
+    const num = row.querySelector('input[type=number]');
+    range.dataset.axis = axis;
+    num.dataset.axis = axis;
+    let historyPushed = false;
+    const apply = (val, commit) => {
+      const part = selected(); if (!part) return;
+      const v = parseFloat(val);
+      if (!isFinite(v)) return;
+      if (!historyPushed) { pushHistory(); historyPushed = true; }
+      const field = MODES[editMode].field;
+      part[field][axis] = field === 'size' ? Math.max(0.1, v) : v;
+      range.value = part[field][axis];
+      num.value = fmt(part[field][axis], 2);
+      draw();
+      scheduleBoolean();
+      renderPartDims();
+      if (commit) { historyPushed = false; autosave(); }
+    };
+    range.addEventListener('input', () => apply(range.value, false));
+    range.addEventListener('change', () => apply(range.value, true));
+    num.addEventListener('change', () => apply(num.value, true));
+    box.appendChild(row);
   }
 }
 function syncControls() {
   const p = selected(); if (!p) return;
-  document.querySelectorAll('#editor input[data-field]').forEach(inp => {
-    inp.value = fmt(p[inp.dataset.field][inp.dataset.axis], 2);
+  const mode = MODES[editMode];
+  document.querySelectorAll('#axisCtls .ctl').forEach(row => {
+    const range = row.querySelector('input[type=range]');
+    const num = row.querySelector('input[type=number]');
+    const axis = range.dataset.axis;
+    const [min, max, step] = mode.axes[axis];
+    range.min = min; range.max = max; range.step = step;
+    num.step = step;
+    range.value = p[mode.field][axis];
+    num.value = fmt(p[mode.field][axis], 2);
   });
+}
+function setMode(mode) {
+  if (!MODES[mode]) return;
+  editMode = mode;
+  for (const [key, def] of Object.entries(MODES)) {
+    const btn = $(def.btn);
+    btn.className = 'btn' + (key === mode ? ' on-mode' : '');
+    btn.setAttribute('aria-checked', key === mode ? 'true' : 'false');
+  }
+  $('modeTitle').textContent = MODES[mode].title;
+  $('dragHint').textContent = MODES[mode].hint;
+  syncControls();
 }
 function renderPartDims() {
   // 只更新清單上的尺寸文字，避免重建清單打斷滑桿操作
@@ -949,12 +979,12 @@ function draw() {
     if (f.sel) { ctx.strokeStyle = 'rgba(255,160,77,.35)'; ctx.lineWidth = 1; ctx.stroke(); }
   }
 }
-/* 拖形體移動（X/Y 平面）/ 拖空白旋轉 / 雙指縮放 / 滾輪 */
+/* 拖形體依編輯模式作用（移動/縮放/轉向）/ 拖空白旋轉視角 / 雙指縮放 / 滾輪 */
 let lastView = null;
 let lastFaces = [];
 const pointers = new Map();
 let lastPinch = 0;
-let dragPart = null; // { id, startX, startY, origX, origY, moved, historyPushed }
+let dragPart = null; // { id, mode, startX, startY, origPos, origSize, origRot, moved, historyPushed }
 function canvasPoint(e) {
   const r = canvas.getBoundingClientRect();
   return [(e.clientX - r.left) * canvas.width / r.width,
@@ -997,9 +1027,10 @@ canvas.addEventListener('pointerdown', e => {
     if (id) {
       if (id !== selectedId) { selectedId = id; renderPartList(); }
       const p = selected();
-      dragPart = { id, startX: e.clientX, startY: e.clientY,
-                   origX: p.pos.x, origY: p.pos.y, moved: false, historyPushed: false };
-      canvas.style.cursor = 'move';
+      dragPart = { id, mode: editMode, startX: e.clientX, startY: e.clientY,
+                   origPos: { ...p.pos }, origSize: { ...p.size }, origRot: { ...p.rot },
+                   moved: false, historyPushed: false };
+      canvas.style.cursor = MODES[editMode].cursor;
       draw();
     }
   } else {
@@ -1009,8 +1040,8 @@ canvas.addEventListener('pointerdown', e => {
 });
 canvas.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) {
-    // 桌機 hover：形體上顯示移動游標
-    if (e.pointerType === 'mouse') canvas.style.cursor = hitPart(e) ? 'move' : 'grab';
+    // 桌機 hover：形體上依目前模式顯示游標
+    if (e.pointerType === 'mouse') canvas.style.cursor = hitPart(e) ? MODES[editMode].cursor : 'grab';
     return;
   }
   const prev = pointers.get(e.pointerId);
@@ -1018,18 +1049,51 @@ canvas.addEventListener('pointermove', e => {
   if (pointers.size === 1 && dragPart) {
     const p = parts.find(x => x.id === dragPart.id);
     if (!p) { dragPart = null; return; }
-    const [dx, dy] = screenDeltaToWorld(e.clientX - dragPart.startX,
-                                        e.clientY - dragPart.startY);
+    const dsx = e.clientX - dragPart.startX;
+    const dsy = e.clientY - dragPart.startY;
     const snap = v => Math.round(v * 2) / 2; // 對齊 0.5 mm
-    const nx = Math.max(-125, Math.min(125, snap(dragPart.origX + dx)));
-    const ny = Math.max(-125, Math.min(125, snap(dragPart.origY + dy)));
-    if (nx !== p.pos.x || ny !== p.pos.y) {
+    const ensureHistory = () => {
       if (!dragPart.historyPushed) { pushHistory(); dragPart.historyPushed = true; }
-      p.pos.x = nx; p.pos.y = ny; // Z 高度不變
+    };
+    let changed = false;
+    if (dragPart.mode === 'move') {
+      const [dx, dy] = screenDeltaToWorld(dsx, dsy);
+      const nx = Math.max(-125, Math.min(125, snap(dragPart.origPos.x + dx)));
+      const ny = Math.max(-125, Math.min(125, snap(dragPart.origPos.y + dy)));
+      if (nx !== p.pos.x || ny !== p.pos.y) {
+        ensureHistory();
+        p.pos.x = nx; p.pos.y = ny; // Z 高度不變
+        changed = true;
+      }
+    } else if (dragPart.mode === 'scale') {
+      // 右上放大、左下縮小，等比例縮放三軸；底面位置保持不變
+      const factor = Math.exp((dsx - dsy) / 160);
+      const clampSize = v => Math.max(0.5, Math.min(250, snap(v)));
+      const ns = { x: clampSize(dragPart.origSize.x * factor),
+                   y: clampSize(dragPart.origSize.y * factor),
+                   z: clampSize(dragPart.origSize.z * factor) };
+      if (ns.x !== p.size.x || ns.y !== p.size.y || ns.z !== p.size.z) {
+        ensureHistory();
+        p.pos.z = Math.max(0, dragPart.origPos.z + (ns.z - dragPart.origSize.z) / 2);
+        p.size = ns;
+        changed = true;
+      }
+    } else { // rotate：左右轉 Z 軸、上下轉 X 軸
+      const wrap = v => ((Math.round(v) + 180) % 360 + 360) % 360 - 180;
+      const nz = wrap(dragPart.origRot.z + dsx * 0.5);
+      const nx = wrap(dragPart.origRot.x + dsy * 0.5);
+      if (nz !== p.rot.z || nx !== p.rot.x) {
+        ensureHistory();
+        p.rot.z = nz; p.rot.x = nx;
+        changed = true;
+      }
+    }
+    if (changed) {
       dragPart.moved = true;
       syncControls();
       draw();
       scheduleBoolean();
+      renderPartDims();
     }
   } else if (pointers.size === 1) {
     cam.az -= (e.clientX - prev.x) * 0.45;
@@ -1077,6 +1141,9 @@ $('importFile').addEventListener('change', e => {
   if (e.target.files[0]) importSTL(e.target.files[0]);
   e.target.value = '';
 });
+$('modeMove').addEventListener('click', () => setMode('move'));
+$('modeScale').addEventListener('click', () => setMode('scale'));
+$('modeRotate').addEventListener('click', () => setMode('rotate'));
 $('opAdd').addEventListener('click', () => setOp('add'));
 $('opSub').addEventListener('click', () => setOp('sub'));
 function setOp(op) {
@@ -1150,6 +1217,7 @@ window.addEventListener('resize', resizeCanvas);
 
 /* ----- 初始化 ----- */
 buildControls();
+setMode('move');
 if (!loadAutosave() || !parts.length) {
   parts = [];
   const p = newPart('cube');
