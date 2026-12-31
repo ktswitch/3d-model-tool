@@ -123,6 +123,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:24px;border-radius:5px;
   <h1>3D 模型製作工具<span class="sub">BOOLEAN MODEL SHOP · 單位 mm</span></h1>
   <button class="btn" id="undoBtn" type="button">↩ 回復上一步</button>
   <button class="btn" id="importBtn" type="button">匯入 STL</button>
+  <button class="btn" id="shareBtn" type="button">分享網頁版</button>
   <input type="file" id="importFile" accept=".stl" hidden>
 </header>
 
@@ -1137,6 +1138,25 @@ document.querySelectorAll('[data-add]').forEach(btn =>
   btn.addEventListener('click', () => addShape(btn.dataset.add)));
 $('undoBtn').addEventListener('click', undo);
 $('importBtn').addEventListener('click', () => $('importFile').click());
+$('shareBtn').addEventListener('click', async () => {
+  const url = 'https://ktswitch.github.io/3d-model-tool/';
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('已複製分享網址：' + url);
+  } catch (e) {
+    // 剪貼簿 API 不可用時（非安全環境等）改用舊式複製
+    const ta = document.createElement('textarea');
+    ta.value = url;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (err) {}
+    ta.remove();
+    toast(ok ? '已複製分享網址：' + url : '複製失敗，請手動複製：' + url);
+  }
+});
 $('importFile').addEventListener('change', e => {
   if (e.target.files[0]) importSTL(e.target.files[0]);
   e.target.value = '';
