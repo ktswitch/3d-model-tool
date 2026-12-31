@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>3D 模型製作工具</title>
+<meta name="description" content="在瀏覽器裡用基本形體堆疊、鏤空做 3D 模型，輸出 STL（mm）。">
+<style>
+:root{
+  --bg:#14171a; --panel:#1e2328; --panel2:#262d34; --steel:#39434c; --line:#454f59;
+  --text:#e8ecef; --muted:#9aa7b1; --orange:#ff7a1a; --orange2:#ffa04d; --red:#ff4d42;
+  --green:#39d98a; --radius:10px;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+  font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+body{max-width:1100px;margin:0 auto;padding:0 10px 40px}
+button{font-family:inherit;cursor:pointer}
+input,select{font-family:inherit}
+/* ---------- top bar ---------- */
+.topbar{position:sticky;top:0;z-index:20;background:linear-gradient(180deg,#232a31,#1a1f24);
+  border-bottom:3px solid var(--orange);padding:10px 12px;margin:0 -10px 12px;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.topbar h1{font-size:19px;margin:0;letter-spacing:1px;flex:1 1 auto;min-width:150px}
+.topbar h1 .sub{display:block;font-size:11px;color:var(--muted);letter-spacing:2px;font-weight:400}
+.btn{background:linear-gradient(180deg,#39434c,#2b333b);color:var(--text);border:1px solid var(--line);
+  border-bottom:3px solid #171c20;border-radius:8px;padding:9px 14px;font-size:14px;font-weight:700}
+.btn:active{transform:translateY(1px);border-bottom-width:2px}
+.btn:disabled{opacity:.38;cursor:not-allowed}
+.btn.primary{background:linear-gradient(180deg,#ff8c33,#f06800);border-color:#c25400;color:#fff}
+.btn.danger{color:#ffb3ad}
+.btn.small{padding:6px 10px;font-size:13px}
+/* ---------- panels ---------- */
+.panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+  border-radius:var(--radius);margin-bottom:12px;overflow:hidden}
+.panel-head{display:flex;align-items:center;gap:10px;padding:10px 14px;
+  background:repeating-linear-gradient(45deg,#2b333b 0 14px,#262d34 14px 28px);
+  border-bottom:1px solid var(--line)}
+.tag{background:var(--orange);color:#16181a;font-weight:900;font-size:12px;padding:2px 8px;
+  border-radius:4px;letter-spacing:1px}
+.panel-head h2{font-size:16px;margin:0;letter-spacing:2px}
+.panel-head .hint{margin-left:auto;font-size:12px;color:var(--muted)}
+.panel-body{padding:12px 14px}
+/* ---------- preview ---------- */
+.stage{position:relative;background:radial-gradient(120% 100% at 50% 0%,#2a3138 0%,#191e23 70%)}
+.stage canvas{display:block;width:100%;height:min(58vh,520px);touch-action:none;cursor:grab}
+.stage canvas:active{cursor:grabbing}
+.corner{position:absolute;width:22px;height:22px;border:3px solid var(--orange);pointer-events:none;opacity:.9}
+.corner.tl{top:8px;left:8px;border-right:0;border-bottom:0}
+.corner.tr{top:8px;right:8px;border-left:0;border-bottom:0}
+.corner.bl{bottom:8px;left:8px;border-right:0;border-top:0}
+.corner.br{bottom:8px;right:8px;border-left:0;border-top:0}
+.viewtools{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+.viewtools .btn{padding:7px 10px;font-size:15px;line-height:1}
+.readout{display:flex;flex-wrap:wrap;gap:8px 18px;padding:10px 14px;background:#171c20;
+  border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.readout div{font-size:13px;color:var(--muted)}
+.readout b{color:var(--orange2);font-size:15px;margin-left:4px;font-family:ui-monospace,Menlo,Consolas,monospace}
+/* ---------- shape buttons ---------- */
+.shape-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.shape-btn{background:linear-gradient(180deg,#333c45,#252c33);border:1px solid var(--line);
+  border-bottom:3px solid #14181c;border-radius:8px;color:var(--text);padding:12px 4px;
+  font-size:15px;font-weight:700}
+.shape-btn .ico{display:block;font-size:24px;margin-bottom:4px;color:var(--orange2)}
+.shape-btn:active{transform:translateY(1px)}
+/* ---------- parts list ---------- */
+.part-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+  background:#22282f;border:1px solid var(--line);border-radius:8px;color:var(--text);
+  padding:10px 12px;margin-bottom:8px;font-size:15px}
+.part-row.selected{border-color:var(--orange);box-shadow:inset 0 0 0 1px var(--orange)}
+.part-row .op{font-size:12px;font-weight:900;padding:2px 8px;border-radius:4px;letter-spacing:1px}
+.part-row .op.add{background:#14532d;color:#86efac}
+.part-row .op.sub{background:#5b1a16;color:#fca5a5}
+.part-row .dim{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.empty{color:var(--muted);text-align:center;padding:14px 0;font-size:14px}
+/* ---------- editor ---------- */
+.op-toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.op-toggle .btn{padding:12px;font-size:16px}
+.op-toggle .btn.on-add{background:linear-gradient(180deg,#1d7a44,#14532d);border-color:#0d3d20;color:#d1fae5}
+.op-toggle .btn.on-sub{background:linear-gradient(180deg,#a02c22,#701c15);border-color:#4d130d;color:#fee2e2}
+.execute{width:100%;padding:14px;font-size:17px;margin-bottom:14px}
+.group-title{font-size:13px;letter-spacing:2px;color:var(--orange2);margin:14px 0 6px;font-weight:900}
+.ctl{display:grid;grid-template-columns:52px 1fr 86px;align-items:center;gap:10px;margin:7px 0}
+.ctl label{font-size:14px;color:var(--muted);font-weight:700}
+.ctl input[type=number]{width:86px;background:#14181c;border:1px solid var(--line);border-radius:6px;
+  color:var(--text);padding:7px 6px;font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;
+  background:repeating-linear-gradient(90deg,#39434c 0 10px,#2e363f 10px 20px);border:1px solid #171c20}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:26px;margin-top:-10px;
+  border-radius:5px;background:linear-gradient(180deg,#ffa04d,#f06800);border:1px solid #8a3d00;
+  box-shadow:0 2px 4px rgba(0,0,0,.5)}
+input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:#333c45;border:1px solid #171c20}
+input[type=range]::-moz-range-thumb{width:20px;height:24px;border-radius:5px;
+  background:linear-gradient(180deg,#ffa04d,#f06800);border:1px solid #8a3d00}
+.row-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+/* ---------- projects / export ---------- */
+.proj-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.proj-row input[type=text]{flex:1 1 160px;background:#14181c;border:1px solid var(--line);
+  border-radius:6px;color:var(--text);padding:9px 10px;font-size:14px}
+.proj-row select{flex:1 1 160px;background:#14181c;border:1px solid var(--line);
+  border-radius:6px;color:var(--text);padding:9px 10px;font-size:14px}
+.export{width:100%;padding:16px;font-size:18px;margin-top:12px}
+.note{font-size:12px;color:var(--muted);line-height:1.7;margin-top:10px}
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+  background:#0f1215;border:1px solid var(--orange);color:var(--text);padding:11px 18px;
+  border-radius:8px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:50;
+  max-width:92vw;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.55)}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+@media (min-width:820px){
+  .layout{display:grid;grid-template-columns:1.25fr 1fr;gap:12px;align-items:start}
+  .stage canvas{height:min(66vh,600px)}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>3D 模型製作工具<span class="sub">BOOLEAN MODEL SHOP · 單位 mm</span></h1>
+  <button class="btn" id="undoBtn" type="button">↩ 回復上一步</button>
+  <button class="btn" id="importBtn" type="button">匯入 STL</button>
+  <input type="file" id="importFile" accept=".stl" hidden>
+</header>
+
+<div class="layout">
+<div>
+  <section class="panel">
+    <div class="panel-head"><span class="tag">01</span><h2>預覽</h2>
+      <span class="hint">拖曳旋轉 · 雙指/滾輪縮放</span></div>
+    <div class="stage">
+      <canvas id="view"></canvas>
+      <span class="corner tl"></span><span class="corner tr"></span>
+      <span class="corner bl"></span><span class="corner br"></span>
+      <div class="viewtools">
+        <button class="btn" id="zoomIn" type="button" title="放大">＋</button>
+        <button class="btn" id="zoomOut" type="button" title="縮小">－</button>
+        <button class="btn" id="viewReset" type="button" title="重置視角">⌂</button>
+      </div>
+    </div>
+    <div class="readout">
+      <div>平台<b>250×250 mm</b></div>
+      <div>外框<b id="statBox">—</b></div>
+      <div>體積<b id="statVol">—</b></div>
+      <div>面數<b id="statFaces">—</b></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><span class="tag">02</span><h2>新增形體</h2>
+      <span class="hint">基礎 10×10×10 mm</span></div>
+    <div class="panel-body">
+      <div class="shape-grid">
+        <button class="shape-btn" data-add="cube" type="button"><span class="ico">▣</span>立方體</button>
+        <button class="shape-btn" data-add="sphere" type="button"><span class="ico">●</span>圓球</button>
+        <button class="shape-btn" data-add="cylinder" type="button"><span class="ico">▤</span>圓柱體</button>
+        <button class="shape-btn" data-add="prism" type="button"><span class="ico">▲</span>三角柱</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div>
+  <section class="panel">
+    <div class="panel-head"><span class="tag">03</span><h2>零件</h2>
+      <span class="hint">點選後在下方調整</span></div>
+    <div class="panel-body">
+      <div id="partList"></div>
+      <div id="editor" hidden>
+        <div class="group-title">布林模式</div>
+        <div class="op-toggle">
+          <button class="btn" id="opAdd" type="button">＋ 堆疊（相加）</button>
+          <button class="btn" id="opSub" type="button">－ 鏤空（相消）</button>
+        </div>
+        <button class="btn primary execute" id="executeBtn" type="button">執行結果（合併成新物件）</button>
+        <div class="group-title">尺寸（mm）</div>
+        <div id="sizeCtls"></div>
+        <div class="group-title">位置（mm）</div>
+        <div id="posCtls"></div>
+        <div class="group-title">旋轉（度）</div>
+        <div id="rotCtls"></div>
+        <div class="row-btns">
+          <button class="btn small" id="dupBtn" type="button">複製零件</button>
+          <button class="btn small" id="centerBtn" type="button">移到平台中央</button>
+          <button class="btn small danger" id="delBtn" type="button">刪除零件</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><span class="tag">04</span><h2>專案與輸出</h2></div>
+    <div class="panel-body">
+      <div class="proj-row">
+        <input type="text" id="projName" placeholder="專案名稱">
+        <button class="btn" id="projSave" type="button">另存專案</button>
+      </div>
+      <div class="proj-row" style="margin-top:8px">
+        <select id="projList"></select>
+        <button class="btn" id="projLoad" type="button">載入</button>
+        <button class="btn danger" id="projDelete" type="button">刪除</button>
+      </div>
+      <button class="btn primary export" id="exportBtn" type="button">匯出 STL（mm）</button>
+      <p class="note">場景會自動儲存在這台裝置的瀏覽器裡；具名專案也存在本機，換裝置不會跟著走。
+      匯入 STL 上限 50,000 面，太大的模型請先簡化。鏤空件以半透明紅色顯示，
+      匯出的是布林運算後的結果，可直接進切片軟體列印。</p>
+    </div>
+  </section>
+</div>
+</div>
+
+<div id="toast"></div>
+<script id="core">
+'use strict';
+/* ===== 核心邏輯：BSP 布林運算 / 基本形體 / STL 匯入匯出（單位 mm） ===== */
+const Core = (() => {
+  const EPS = 1e-5;
+  const V = (x, y, z) => ({ x, y, z });
+  const vadd = (a, b) => V(a.x + b.x, a.y + b.y, a.z + b.z);
+  const vsub = (a, b) => V(a.x - b.x, a.y - b.y, a.z - b.z);
+  const vmul = (a, s) => V(a.x * s, a.y * s, a.z * s);
+  const vdot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const vcross = (a, b) => V(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+  const vlen = a => Math.hypot(a.x, a.y, a.z);
+  const vnorm = a => { const l = vlen(a) || 1; return vmul(a, 1 / l); };
+  const vlerp = (a, b, t) => vadd(a, vmul(vsub(b, a), t));
+
+  class Plane {
+    constructor(normal, w) { this.normal = normal; this.w = w; }
+    static fromPoints(a, b, c) {
+      const n = vnorm(vcross(vsub(b, a), vsub(c, a)));
+      return new Plane(n, vdot(n, a));
+    }
+    clone() { return new Plane(V(this.normal.x, this.normal.y, this.normal.z), this.w); }
+    flip() { this.normal = vmul(this.normal, -1); this.w = -this.w; }
+    splitPolygon(poly, coplanarFront, coplanarBack, front, back) {
+      const COPLANAR = 0, FRONT = 1, BACK = 2, SPANNING = 3;
+      let polygonType = 0;
+      const types = [];
+      for (const v of poly.vertices) {
+        const t = vdot(this.normal, v) - this.w;
+        const type = t < -EPS ? BACK : t > EPS ? FRONT : COPLANAR;
+        polygonType |= type;
+        types.push(type);
+      }
+      if (polygonType === COPLANAR) {
+        (vdot(this.normal, poly.plane.normal) > 0 ? coplanarFront : coplanarBack).push(poly);
+      } else if (polygonType === FRONT) front.push(poly);
+      else if (polygonType === BACK) back.push(poly);
+      else {
+        const f = [], b = [];
+        const vs = poly.vertices;
+        for (let i = 0; i < vs.length; i++) {
+          const j = (i + 1) % vs.length;
+          const ti = types[i], tj = types[j];
+          const vi = vs[i], vj = vs[j];
+          if (ti !== BACK) f.push(vi);
+          if (ti !== FRONT) b.push(ti !== BACK ? V(vi.x, vi.y, vi.z) : vi);
+          if ((ti | tj) === SPANNING) {
+            const t = (this.w - vdot(this.normal, vi)) / vdot(this.normal, vsub(vj, vi));
+            const v = vlerp(vi, vj, t);
+            f.push(v);
+            b.push(V(v.x, v.y, v.z));
+          }
+        }
+        if (f.length >= 3) front.push(new Polygon(f));
+        if (b.length >= 3) back.push(new Polygon(b));
+      }
+    }
+  }
+
+  class Polygon {
+    constructor(vertices) {
+      this.vertices = vertices;
+      this.plane = Plane.fromPoints(vertices[0], vertices[1], vertices[2]);
+    }
+    clone() {
+      const p = new Polygon(this.vertices.map(v => V(v.x, v.y, v.z)));
+      p.plane = this.plane.clone();
+      return p;
+    }
+    flip() {
+      this.vertices.reverse();
+      this.plane.flip();
+    }
+  }
+
+  class Node {
+    constructor(polygons) {
+      this.plane = null; this.front = null; this.back = null; this.polygons = [];
+      if (polygons && polygons.length) this.build(polygons);
+    }
+    clone() {
+      const n = new Node();
+      n.plane = this.plane ? this.plane.clone() : null;
+      n.front = this.front ? this.front.clone() : null;
+      n.back = this.back ? this.back.clone() : null;
+      n.polygons = this.polygons.map(p => p.clone());
+      return n;
+    }
+    invert() {
+      for (const p of this.polygons) p.flip();
+      if (this.plane) this.plane.flip();
+      if (this.front) this.front.invert();
+      if (this.back) this.back.invert();
+      const t = this.front; this.front = this.back; this.back = t;
+    }
+    clipPolygons(polygons) {
+      if (!this.plane) return polygons.slice();
+      let front = [], back = [];
+      for (const p of polygons) this.plane.splitPolygon(p, front, back, front, back);
+      if (this.front) front = this.front.clipPolygons(front);
+      back = this.back ? this.back.clipPolygons(back) : [];
+      return front.concat(back);
+    }
+    clipTo(bsp) { this.polygons = bsp.clipPolygons(this.polygons); 
+      if (this.front) this.front.clipTo(bsp);
+      if (this.back) this.back.clipTo(bsp);
+    }
+    allPolygons() {
+      let polys = this.polygons.slice();
+      if (this.front) polys = polys.concat(this.front.allPolygons());
+      if (this.back) polys = polys.concat(this.back.allPolygons());
+      return polys;
+    }
+    build(polygons) {
+      if (!polygons.length) return;
+      if (!this.plane) this.plane = polygons[0].plane.clone();
+      const front = [], back = [];
+      for (const p of polygons) this.plane.splitPolygon(p, this.polygons, this.polygons, front, back);
+      if (front.length) { if (!this.front) this.front = new Node(); this.front.build(front); }
+      if (back.length) { if (!this.back) this.back = new Node(); this.back.build(back); }
+    }
+  }
+
+  class CSG {
+    constructor() { this.polygons = []; }
+    static fromPolygons(polygons) { const c = new CSG(); c.polygons = polygons; return c; }
+    clone() { return CSG.fromPolygons(this.polygons.map(p => p.clone())); }
+    toPolygons() { return this.polygons; }
+    union(csg) {
+      const a = new Node(this.clone().polygons);
+      const b = new Node(csg.clone().polygons);
+      a.clipTo(b); b.clipTo(a); b.invert(); b.clipTo(a); b.invert();
+      a.build(b.allPolygons());
+      return CSG.fromPolygons(a.allPolygons());
+    }
+    subtract(csg) {
+      const a = new Node(this.clone().polygons);
+      const b = new Node(csg.clone().polygons);
+      a.invert(); a.clipTo(b); b.clipTo(a); b.invert(); b.clipTo(a); b.invert();
+      a.build(b.allPolygons()); a.invert();
+      return CSG.fromPolygons(a.allPolygons());
+    }
+  }
+
+  /* ----- 基本形體（中心在原點，尺寸 mm） ----- */
+  function poly(pts) { return new Polygon(pts.map(p => V(p[0], p[1], p[2]))); }
+  function signedVolumeOfPolygons(polys) {
+    let vol = 0;
+    for (const p of polys) {
+      const vs = p.vertices;
+      for (let i = 1; i + 1 < vs.length; i++) {
+        vol += vdot(vs[0], vcross(vs[i], vs[i + 1])) / 6;
+      }
+    }
+    return vol;
+  }
+  function ensureOutward(polys) {
+    if (signedVolumeOfPolygons(polys) < 0) for (const p of polys) p.flip();
+    return polys;
+  }
+  function cubePolygons(sx, sy, sz) {
+    const x = sx / 2, y = sy / 2, z = sz / 2;
+    const quads = [
+      [[-x,-y,-z],[x,-y,-z],[x,y,-z],[-x,y,-z]],
+      [[-x,-y,z],[-x,y,z],[x,y,z],[x,-y,z]],
+      [[-x,-y,-z],[-x,-y,z],[x,-y,z],[x,-y,-z]],
+      [[x,-y,-z],[x,-y,z],[x,y,z],[x,y,-z]],
+      [[x,y,-z],[x,y,z],[-x,y,z],[-x,y,-z]],
+      [[-x,y,-z],[-x,y,z],[-x,-y,z],[-x,-y,-z]],
+    ];
+    return ensureOutward(quads.map(poly));
+  }
+  function spherePolygons(sx, sy, sz, slices = 28, stacks = 20) {
+    const polys = [];
+    const pt = (theta, phi) => [
+      (sx / 2) * Math.sin(phi) * Math.cos(theta),
+      (sy / 2) * Math.sin(phi) * Math.sin(theta),
+      (sz / 2) * Math.cos(phi),
+    ];
+    for (let i = 0; i < slices; i++) {
+      const t0 = i / slices * Math.PI * 2, t1 = (i + 1) / slices * Math.PI * 2;
+      for (let j = 0; j < stacks; j++) {
+        const p0 = j / stacks * Math.PI, p1 = (j + 1) / stacks * Math.PI;
+        const a = pt(t0, p0), b = pt(t1, p0), c = pt(t1, p1), d = pt(t0, p1);
+        if (j === 0) polys.push(poly([a, c, d]));
+        else if (j === stacks - 1) polys.push(poly([a, b, c]));
+        else polys.push(poly([a, b, c, d]));
+      }
+    }
+    return ensureOutward(polys);
+  }
+  function cylinderPolygons(sx, sy, sz, seg = 48) {
+    const polys = [], z = sz / 2;
+    const ring = zz => Array.from({ length: seg }, (_, i) => {
+      const t = i / seg * Math.PI * 2;
+      return [(sx / 2) * Math.cos(t), (sy / 2) * Math.sin(t), zz];
+    });
+    const bot = ring(-z), top = ring(z);
+    for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg;
+      polys.push(poly([bot[i], bot[j], top[j], top[i]]));
+    }
+    polys.push(poly(bot.slice().reverse()));
+    polys.push(poly(top));
+    return ensureOutward(polys);
+  }
+  function prismPolygons(sx, sy, sz) {
+    const x = sx / 2, y = sy / 2, z = sz / 2;
+    // 三角截面在 XZ 平面，沿 Y 擠出（屋頂形）
+    const A = [-x, -y, -z], B = [x, -y, -z], C = [0, -y, z];
+    const D = [-x, y, -z], E = [x, y, -z], F = [0, y, z];
+    return ensureOutward([
+      poly([A, B, C]), poly([E, D, F]),
+      poly([A, D, E, B]), poly([B, E, F, C]), poly([C, F, D, A]),
+    ]);
+  }
+  function primitivePolygons(type, size) {
+    if (type === 'cube') return cubePolygons(size.x, size.y, size.z);
+    if (type === 'sphere') return spherePolygons(size.x, size.y, size.z);
+    if (type === 'cylinder') return cylinderPolygons(size.x, size.y, size.z);
+    if (type === 'prism') return prismPolygons(size.x, size.y, size.z);
+    throw new Error('未知形體：' + type);
+  }
+
+  /* ----- 變換：旋轉（度，X→Y→Z）+ 平移 ----- */
+  function rotatePoint(p, rot) {
+    const rx = rot.x * Math.PI / 180, ry = rot.y * Math.PI / 180, rz = rot.z * Math.PI / 180;
+    let { x, y, z } = p;
+    let c = Math.cos(rx), s = Math.sin(rx); [y, z] = [y * c - z * s, y * s + z * c];
+    c = Math.cos(ry); s = Math.sin(ry); [x, z] = [x * c + z * s, -x * s + z * c];
+    c = Math.cos(rz); s = Math.sin(rz); [x, y] = [x * c - y * s, x * s + y * c];
+    return V(x, y, z);
+  }
+  function transformPolygons(polys, pos, rot) {
+    return polys.map(p => new Polygon(p.vertices.map(v => vadd(rotatePoint(v, rot), V(pos.x, pos.y, pos.z)))));
+  }
+  // part: {type, size, pos, rot, triangles?, baseSize?}
+  function partPolygons(part) {
+    if (part.type === 'mesh') {
+      const bs = part.baseSize || part.size;
+      const kx = part.size.x / bs.x, ky = part.size.y / bs.y, kz = part.size.z / bs.z;
+      const polys = part.triangles.map(t => new Polygon(t.map(v =>
+        V(v[0] * kx, v[1] * ky, v[2] * kz))));
+      return transformPolygons(polys, part.pos, part.rot);
+    }
+    return transformPolygons(primitivePolygons(part.type, part.size), part.pos, part.rot);
+  }
+  function triangulate(polys) {
+    const tris = [];
+    for (const p of polys) {
+      const vs = p.vertices;
+      for (let i = 1; i + 1 < vs.length; i++) {
+        tris.push([[vs[0].x, vs[0].y, vs[0].z], [vs[i].x, vs[i].y, vs[i].z], [vs[i + 1].x, vs[i + 1].y, vs[i + 1].z]]);
+      }
+    }
+    return tris;
+  }
+  function trianglesVolume(tris) {
+    let vol = 0;
+    for (const t of tris) {
+      const a = V(t[0][0], t[0][1], t[0][2]), b = V(t[1][0], t[1][1], t[1][2]), c = V(t[2][0], t[2][1], t[2][2]);
+      vol += vdot(a, vcross(b, c)) / 6;
+    }
+    return vol;
+  }
+  function trianglesBBox(tris) {
+    if (!tris.length) return null;
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (const t of tris) for (const v of t) for (let i = 0; i < 3; i++) {
+      if (v[i] < min[i]) min[i] = v[i];
+      if (v[i] > max[i]) max[i] = v[i];
+    }
+    return { min, max, size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
+             center: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2] };
+  }
+  /* ----- 布林：依零件順序堆疊/鏤空 ----- */
+  function computeBoolean(parts) {
+    let result = null;
+    for (const part of parts) {
+      const csg = CSG.fromPolygons(partPolygons(part));
+      if (part.op === 'sub') {
+        if (result) result = result.subtract(csg);
+      } else {
+        result = result ? result.union(csg) : csg;
+      }
+    }
+    if (!result) return { polygons: [], triangles: [], volume: 0, bbox: null, faces: 0 };
+    const triangles = triangulate(result.polygons);
+    return { polygons: result.polygons, triangles,
+             volume: Math.abs(trianglesVolume(triangles)),
+             bbox: trianglesBBox(triangles), faces: triangles.length };
+  }
+
+  /* ----- STL 匯出（二進位，mm） ----- */
+  function exportSTLBinary(triangles) {
+    const buf = new ArrayBuffer(84 + triangles.length * 50);
+    const dv = new DataView(buf);
+    const header = '3D model tool - units: mm';
+    for (let i = 0; i < header.length && i < 80; i++) dv.setUint8(i, header.charCodeAt(i));
+    dv.setUint32(80, triangles.length, true);
+    let off = 84;
+    for (const t of triangles) {
+      const a = V(t[0][0], t[0][1], t[0][2]), b = V(t[1][0], t[1][1], t[1][2]), c = V(t[2][0], t[2][1], t[2][2]);
+      const n = vnorm(vcross(vsub(b, a), vsub(c, a)));
+      dv.setFloat32(off, n.x, true); dv.setFloat32(off + 4, n.y, true); dv.setFloat32(off + 8, n.z, true);
+      off += 12;
+      for (const v of t) {
+        dv.setFloat32(off, v[0], true); dv.setFloat32(off + 4, v[1], true); dv.setFloat32(off + 8, v[2], true);
+        off += 12;
+      }
+      dv.setUint16(off, 0, true); off += 2;
+    }
+    return buf;
+  }
+
+  /* ----- STL 匯入（二進位或 ASCII） ----- */
+  const MAX_IMPORT_TRIANGLES = 50000;
+  function parseSTL(buffer) {
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length >= 84) {
+      const dv = new DataView(buffer);
+      const count = dv.getUint32(80, true);
+      if (count > 0 && 84 + count * 50 === bytes.length) {
+        if (count > MAX_IMPORT_TRIANGLES) {
+          throw new Error('模型有 ' + count.toLocaleString() + ' 面，超過匯入上限 ' +
+            MAX_IMPORT_TRIANGLES.toLocaleString() + ' 面，請先簡化模型再匯入。');
+        }
+        const tris = [];
+        let off = 84;
+        for (let i = 0; i < count; i++) {
+          off += 12;
+          const t = [];
+          for (let k = 0; k < 3; k++) {
+            t.push([dv.getFloat32(off, true), dv.getFloat32(off + 4, true), dv.getFloat32(off + 8, true)]);
+            off += 12;
+          }
+          off += 2;
+          tris.push(t);
+        }
+        return tris;
+      }
+    }
+    // ASCII
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+    catch (e) { throw new Error('無法辨識這個檔案，請確認是 STL 格式（二進位或 ASCII）。'); }
+    const verts = [];
+    const re = /vertex\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) verts.push([parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3])]);
+    if (verts.length < 3 || verts.length % 3 !== 0) {
+      throw new Error('無法辨識這個檔案，請確認是 STL 格式（二進位或 ASCII）。');
+    }
+    const count = verts.length / 3;
+    if (count > MAX_IMPORT_TRIANGLES) {
+      throw new Error('模型有 ' + count.toLocaleString() + ' 面，超過匯入上限 ' +
+        MAX_IMPORT_TRIANGLES.toLocaleString() + ' 面，請先簡化模型再匯入。');
+    }
+    const tris = [];
+    for (let i = 0; i < verts.length; i += 3) tris.push([verts[i], verts[i + 1], verts[i + 2]]);
+    return tris;
+  }
+  // 置於平台中央、底部貼平台；超過 250mm 等比例縮小。回傳以中心為原點的三角形。
+  function normalizeImported(triangles, platform = 250) {
+    const bb = trianglesBBox(triangles);
+    if (!bb) throw new Error('模型是空的。');
+    const maxDim = Math.max(bb.size[0], bb.size[1], bb.size[2]);
+    const scale = maxDim > platform ? platform / maxDim : 1;
+    const size = { x: bb.size[0] * scale, y: bb.size[1] * scale, z: bb.size[2] * scale };
+    const tris = triangles.map(t => t.map(v => [
+      (v[0] - bb.center[0]) * scale,
+      (v[1] - bb.center[1]) * scale,
+      (v[2] - bb.center[2]) * scale,
+    ]));
+    return { triangles: tris, size, scale, scaled: scale < 1 };
+  }
+  return { CSG, Polygon, primitivePolygons, partPolygons, triangulate,
+           trianglesVolume, trianglesBBox, computeBoolean, exportSTLBinary,
+           parseSTL, normalizeImported, MAX_IMPORT_TRIANGLES };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = Core;
+</script>
+<script>
+'use strict';
+/* ===== UI ===== */
+const $ = id => document.getElementById(id);
+const PLATFORM = 250;
+const TYPE_NAMES = { cube: '立方體', sphere: '圓球', cylinder: '圓柱體', prism: '三角柱', mesh: '模型' };
+const LS_AUTO = 'model3d.autosave.v1';
+const LS_PROJ = 'model3d.projects.v1';
+
+let parts = [];
+let selectedId = null;
+let history = [];
+let counters = {};
+let booleanCache = null;
+let booleanTimer = null;
+
+const uid = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const selected = () => parts.find(p => p.id === selectedId) || null;
+const fmt = (n, d = 1) => Number(n).toFixed(d).replace(/\.0+$/, '');
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+/* ----- 歷史 / 儲存 ----- */
+function snapshot() { return JSON.stringify({ parts, selectedId, counters }); }
+function pushHistory() {
+  history.push(snapshot());
+  if (history.length > 40) history.shift();
+  updateUndo();
+}
+function updateUndo() { $('undoBtn').disabled = history.length === 0; }
+function undo() {
+  if (!history.length) return;
+  const s = JSON.parse(history.pop());
+  parts = s.parts; selectedId = s.selectedId; counters = s.counters || {};
+  updateUndo();
+  refreshAll();
+  toast('已回復到上一步');
+}
+function autosave() {
+  try { localStorage.setItem(LS_AUTO, snapshot()); } catch (e) { /* 容量不足時略過 */ }
+}
+function loadAutosave() {
+  try {
+    const raw = localStorage.getItem(LS_AUTO);
+    if (!raw) return false;
+    const s = JSON.parse(raw);
+    if (!Array.isArray(s.parts)) return false;
+    parts = s.parts; selectedId = s.selectedId; counters = s.counters || {};
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ----- 零件操作 ----- */
+function newPart(type) {
+  counters[type] = (counters[type] || 0) + 1;
+  const n = parts.length;
+  const offset = ((n % 5) - 2) * 16;
+  return {
+    id: uid(), name: TYPE_NAMES[type] + counters[type], type, op: 'add',
+    size: { x: 10, y: 10, z: 10 },
+    pos: { x: offset, y: ((Math.floor(n / 5) % 3) - 1) * 16, z: 5 },
+    rot: { x: 0, y: 0, z: 0 },
+  };
+}
+function addShape(type) {
+  pushHistory();
+  const p = newPart(type);
+  parts.push(p);
+  selectedId = p.id;
+  refreshAll();
+}
+function executeMerge() {
+  const res = computeNow();
+  if (!res.triangles.length) { toast('目前沒有可合併的結果，先新增堆疊形體'); return; }
+  if (parts.length < 2) { toast('只有一個零件，不需要合併'); return; }
+  pushHistory();
+  const bb = res.bbox;
+  counters.mesh = (counters.mesh || 0) + 1;
+  const merged = {
+    id: uid(), name: '合併物件' + counters.mesh, type: 'mesh', op: 'add',
+    size: { x: bb.size[0], y: bb.size[1], z: bb.size[2] },
+    baseSize: { x: bb.size[0], y: bb.size[1], z: bb.size[2] },
+    pos: { x: bb.center[0], y: bb.center[1], z: bb.center[2] },
+    rot: { x: 0, y: 0, z: 0 },
+    triangles: res.triangles.map(t => t.map(v =>
+      [v[0] - bb.center[0], v[1] - bb.center[1], v[2] - bb.center[2]])),
+  };
+  parts = [merged];
+  selectedId = merged.id;
+  refreshAll();
+  toast('已合併成新物件：' + merged.name);
+}
+async function importSTL(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    const tris = Core.parseSTL(buf);
+    const norm = Core.normalizeImported(tris, PLATFORM);
+    pushHistory();
+    counters.mesh = (counters.mesh || 0) + 1;
+    const part = {
+      id: uid(),
+      name: file.name.replace(/\.stl$/i, '') || ('匯入模型' + counters.mesh),
+      type: 'mesh', op: 'add',
+      size: { ...norm.size }, baseSize: { ...norm.size },
+      pos: { x: 0, y: 0, z: norm.size.z / 2 },
+      rot: { x: 0, y: 0, z: 0 },
+      triangles: norm.triangles,
+    };
+    parts.push(part);
+    selectedId = part.id;
+    refreshAll();
+    toast(norm.scaled
+      ? '已匯入，模型超過平台，已等比例縮小到 250 mm 內'
+      : '已匯入：' + part.name + '（' + tris.length.toLocaleString() + ' 面）');
+  } catch (e) {
+    toast(e.message || '匯入失敗');
+  }
+}
+function exportSTL() {
+  const res = computeNow();
+  if (!res.triangles.length) { toast('沒有可匯出的模型，先新增堆疊形體'); return; }
+  const buf = Core.exportSTLBinary(res.triangles);
+  const blob = new Blob([buf], { type: 'model/stl' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'model.stl';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('已匯出 STL（' + res.faces.toLocaleString() + ' 面，mm）');
+}
+
+/* ----- 布林計算與讀數 ----- */
+function computeNow() {
+  booleanCache = Core.computeBoolean(parts);
+  updateReadout();
+  return booleanCache;
+}
+function scheduleBoolean() {
+  clearTimeout(booleanTimer);
+  booleanTimer = setTimeout(computeNow, 140);
+}
+function updateReadout() {
+  const r = booleanCache;
+  if (!r || !r.bbox) {
+    $('statBox').textContent = '—'; $('statVol').textContent = '—'; $('statFaces').textContent = '—';
+    return;
+  }
+  $('statBox').textContent = r.bbox.size.map(v => fmt(v)).join('×') + ' mm';
+  $('statVol').textContent = fmt(r.volume / 1000, 2) + ' cm³';
+  $('statFaces').textContent = r.faces.toLocaleString();
+}
+
+/* ----- 零件清單與編輯器 ----- */
+function renderPartList() {
+  const list = $('partList');
+  list.innerHTML = '';
+  if (!parts.length) {
+    list.innerHTML = '<div class="empty">還沒有零件，從上方新增形體或匯入 STL</div>';
+  }
+  for (const p of parts) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'part-row' + (p.id === selectedId ? ' selected' : '');
+    btn.innerHTML = '<span class="op ' + p.op + '">' + (p.op === 'add' ? '堆疊' : '鏤空') + '</span>' +
+      '<span></span><span class="dim">' +
+      fmt(p.size.x) + '×' + fmt(p.size.y) + '×' + fmt(p.size.z) + ' mm</span>';
+    btn.children[1].textContent = p.name;
+    btn.addEventListener('click', () => { selectedId = p.id; refreshAll(); });
+    list.appendChild(btn);
+  }
+  const p = selected();
+  $('editor').hidden = !p;
+  if (p) {
+    $('opAdd').className = 'btn' + (p.op === 'add' ? ' on-add' : '');
+    $('opSub').className = 'btn' + (p.op === 'sub' ? ' on-sub' : '');
+    $('executeBtn').disabled = parts.length < 2;
+    syncControls();
+  }
+}
+const CTL_DEFS = [
+  { box: 'sizeCtls', field: 'size', axes: [['x', '寬 X'], ['y', '深 Y'], ['z', '高 Z']], min: 0.5, max: 250, step: 0.5 },
+  { box: 'posCtls', field: 'pos', axes: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], min: -125, max: 250, step: 0.5 },
+  { box: 'rotCtls', field: 'rot', axes: [['x', 'X 軸'], ['y', 'Y 軸'], ['z', 'Z 軸']], min: -180, max: 180, step: 1 },
+];
+function buildControls() {
+  for (const def of CTL_DEFS) {
+    const box = $(def.box);
+    box.innerHTML = '';
+    for (const [axis, label] of def.axes) {
+      const row = document.createElement('div');
+      row.className = 'ctl';
+      const min = def.field === 'pos' && axis === 'z' ? 0 : def.min;
+      const max = def.field === 'pos' && axis !== 'z' ? 125 : def.max;
+      row.innerHTML = '<label></label>' +
+        '<input type="range" min="' + min + '" max="' + max + '" step="' + def.step + '">' +
+        '<input type="number" step="' + def.step + '">';
+      row.querySelector('label').textContent = label;
+      const range = row.querySelector('input[type=range]');
+      const num = row.querySelector('input[type=number]');
+      range.dataset.field = def.field; range.dataset.axis = axis;
+      num.dataset.field = def.field; num.dataset.axis = axis;
+      let historyPushed = false;
+      const apply = (val, commit) => {
+        const p = selected(); if (!p) return;
+        const v = parseFloat(val);
+        if (!isFinite(v)) return;
+        if (!historyPushed) { pushHistory(); historyPushed = true; }
+        p[def.field][axis] = def.field === 'size' ? Math.max(0.1, v) : v;
+        range.value = p[def.field][axis];
+        num.value = fmt(p[def.field][axis], 2);
+        draw();
+        scheduleBoolean();
+        renderPartDims();
+        if (commit) { historyPushed = false; autosave(); }
+      };
+      range.addEventListener('input', () => apply(range.value, false));
+      range.addEventListener('change', () => apply(range.value, true));
+      num.addEventListener('change', () => apply(num.value, true));
+      box.appendChild(row);
+    }
+  }
+}
+function syncControls() {
+  const p = selected(); if (!p) return;
+  document.querySelectorAll('#editor input[data-field]').forEach(inp => {
+    inp.value = fmt(p[inp.dataset.field][inp.dataset.axis], 2);
+  });
+}
+function renderPartDims() {
+  // 只更新清單上的尺寸文字，避免重建清單打斷滑桿操作
+  const rows = $('partList').children;
+  parts.forEach((p, i) => {
+    const dim = rows[i] && rows[i].querySelector('.dim');
+    if (dim) dim.textContent = fmt(p.size.x) + '×' + fmt(p.size.y) + '×' + fmt(p.size.z) + ' mm';
+  });
+}
+
+/* ----- 專案 ----- */
+function loadProjects() {
+  try { return JSON.parse(localStorage.getItem(LS_PROJ) || '{}'); } catch (e) { return {}; }
+}
+function renderProjects() {
+  const sel = $('projList');
+  const names = Object.keys(loadProjects());
+  sel.innerHTML = names.length
+    ? names.map(n => '<option></option>').join('')
+    : '<option value="">（尚無專案）</option>';
+  names.forEach((n, i) => { sel.options[i].value = n; sel.options[i].textContent = n; });
+}
+
+/* ----- 預覽渲染（Canvas 2D 畫家演算法） ----- */
+const canvas = $('view');
+const ctx = canvas.getContext('2d');
+let cam = { az: -55, el: 34, zoom: 1 };
+function resetCam() { cam = { az: -55, el: 34, zoom: 1 }; draw(); }
+function resizeCanvas() {
+  const r = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(r.width * dpr);
+  canvas.height = Math.round(r.height * dpr);
+  draw();
+}
+function cameraBasis() {
+  const az = cam.az * Math.PI / 180, el = cam.el * Math.PI / 180;
+  const eye = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
+  const fwd = [-eye[0], -eye[1], -eye[2]];
+  let right = [fwd[1] * 0 - fwd[2] * 0, 0, 0]; // placeholder, computed below
+  // right = normalize(cross(fwd, [0,0,1]))，退化時用 [1,0,0]
+  right = [fwd[1] * 1 - fwd[2] * 0, fwd[2] * 0 - fwd[0] * 1, 0];
+  const rl = Math.hypot(right[0], right[1]) || 1;
+  right = [right[0] / rl, right[1] / rl, 0];
+  const up = [
+    right[1] * fwd[2] - right[2] * fwd[1],
+    right[2] * fwd[0] - right[0] * fwd[2],
+    right[0] * fwd[1] - right[1] * fwd[0],
+  ];
+  return { eye, right, up };
+}
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  if (!W || !H) return;
+  ctx.clearRect(0, 0, W, H);
+  const { eye, right, up } = cameraBasis();
+  const scale = Math.min(W, H) / 330 * cam.zoom;
+  const cx = W / 2, cy = H / 2 + H * 0.04;
+  const project = v => {
+    const sx = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
+    const sy = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+    const depth = v[0] * eye[0] + v[1] * eye[1] + v[2] * eye[2];
+    return [cx + sx * scale, cy - sy * scale, depth];
+  };
+  const line = (a, b) => {
+    const pa = project(a), pb = project(b);
+    ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+  };
+  // 平台
+  const h = PLATFORM / 2;
+  const corners = [[-h, -h, 0], [h, -h, 0], [h, h, 0], [-h, h, 0]].map(project);
+  ctx.beginPath();
+  corners.forEach((c, i) => i ? ctx.lineTo(c[0], c[1]) : ctx.moveTo(c[0], c[1]));
+  ctx.closePath();
+  ctx.fillStyle = '#232a31'; ctx.fill();
+  ctx.strokeStyle = '#ff7a1a'; ctx.lineWidth = Math.max(1.5, W / 500); ctx.stroke();
+  // 格線 25mm
+  ctx.lineWidth = 1;
+  for (let g = -h; g <= h; g += 25) {
+    ctx.strokeStyle = g === 0 ? 'rgba(255,122,26,.45)' : 'rgba(120,135,150,.20)';
+    line([g, -h, 0], [g, h, 0]);
+    line([-h, g, 0], [h, g, 0]);
+  }
+  // 零件三角形
+  const light = (() => { const l = Math.hypot(0.4, -0.5, 0.85); return [0.4 / l, -0.5 / l, 0.85 / l]; })();
+  const faces = [];
+  for (const p of parts) {
+    let tris;
+    try { tris = Core.triangulate(Core.partPolygons(p)); } catch (e) { continue; }
+    for (const t of tris) {
+      const a = t[0], b = t[1], c = t[2];
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const shade = 0.35 + 0.65 * Math.abs(nx * light[0] + ny * light[1] + nz * light[2]);
+      const pts = t.map(project);
+      faces.push({ pts, depth: (pts[0][2] + pts[1][2] + pts[2][2]) / 3,
+                   shade, op: p.op, sel: p.id === selectedId });
+    }
+  }
+  faces.sort((a, b) => a.depth - b.depth);
+  for (const f of faces) {
+    ctx.beginPath();
+    ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+    ctx.lineTo(f.pts[1][0], f.pts[1][1]);
+    ctx.lineTo(f.pts[2][0], f.pts[2][1]);
+    ctx.closePath();
+    if (f.op === 'sub') {
+      ctx.fillStyle = 'rgba(255,60,50,' + (0.28 + 0.3 * f.shade) + ')';
+    } else if (f.sel) {
+      const r = Math.round(120 + 135 * f.shade), g = Math.round(70 + 90 * f.shade);
+      ctx.fillStyle = 'rgb(' + r + ',' + g + ',40)';
+    } else {
+      const v = Math.round(70 + 130 * f.shade);
+      ctx.fillStyle = 'rgb(' + Math.round(v * 0.92) + ',' + v + ',' + Math.round(v * 1.08) + ')';
+    }
+    ctx.fill();
+    if (f.sel) { ctx.strokeStyle = 'rgba(255,160,77,.35)'; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+}
+/* 拖曳旋轉 / 雙指縮放 / 滾輪 */
+const pointers = new Map();
+let lastPinch = 0;
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+});
+canvas.addEventListener('pointermove', e => {
+  if (!pointers.has(e.pointerId)) return;
+  const prev = pointers.get(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) {
+    cam.az -= (e.clientX - prev.x) * 0.45;
+    cam.el = Math.max(-85, Math.min(85, cam.el + (e.clientY - prev.y) * 0.45));
+    draw();
+  } else if (pointers.size === 2) {
+    const pts = [...pointers.values()];
+    const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    if (lastPinch > 0) {
+      cam.zoom = Math.max(0.25, Math.min(6, cam.zoom * d / lastPinch));
+      draw();
+    }
+    lastPinch = d;
+  }
+});
+const endPointer = e => { pointers.delete(e.pointerId); if (pointers.size < 2) lastPinch = 0; };
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  cam.zoom = Math.max(0.25, Math.min(6, cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+  draw();
+}, { passive: false });
+
+/* ----- 事件綁定 ----- */
+function refreshAll() {
+  renderPartList();
+  draw();
+  computeNow();
+  autosave();
+}
+document.querySelectorAll('[data-add]').forEach(btn =>
+  btn.addEventListener('click', () => addShape(btn.dataset.add)));
+$('undoBtn').addEventListener('click', undo);
+$('importBtn').addEventListener('click', () => $('importFile').click());
+$('importFile').addEventListener('change', e => {
+  if (e.target.files[0]) importSTL(e.target.files[0]);
+  e.target.value = '';
+});
+$('opAdd').addEventListener('click', () => setOp('add'));
+$('opSub').addEventListener('click', () => setOp('sub'));
+function setOp(op) {
+  const p = selected(); if (!p || p.op === op) return;
+  pushHistory();
+  p.op = op;
+  refreshAll();
+}
+$('executeBtn').addEventListener('click', executeMerge);
+$('exportBtn').addEventListener('click', exportSTL);
+$('delBtn').addEventListener('click', () => {
+  const p = selected(); if (!p) return;
+  pushHistory();
+  parts = parts.filter(x => x.id !== p.id);
+  selectedId = parts.length ? parts[parts.length - 1].id : null;
+  refreshAll();
+  toast('已刪除 ' + p.name);
+});
+$('dupBtn').addEventListener('click', () => {
+  const p = selected(); if (!p) return;
+  pushHistory();
+  const copy = JSON.parse(JSON.stringify(p));
+  copy.id = uid();
+  copy.name = p.name + ' 複製';
+  copy.pos.x += 14; copy.pos.y += 14;
+  parts.push(copy);
+  selectedId = copy.id;
+  refreshAll();
+});
+$('centerBtn').addEventListener('click', () => {
+  const p = selected(); if (!p) return;
+  pushHistory();
+  p.pos.x = 0; p.pos.y = 0; p.pos.z = p.size.z / 2;
+  refreshAll();
+});
+$('zoomIn').addEventListener('click', () => { cam.zoom = Math.min(6, cam.zoom * 1.25); draw(); });
+$('zoomOut').addEventListener('click', () => { cam.zoom = Math.max(0.25, cam.zoom / 1.25); draw(); });
+$('viewReset').addEventListener('click', resetCam);
+$('projSave').addEventListener('click', () => {
+  const name = $('projName').value.trim();
+  if (!name) { toast('先輸入專案名稱'); return; }
+  const projects = loadProjects();
+  projects[name] = snapshot();
+  try {
+    localStorage.setItem(LS_PROJ, JSON.stringify(projects));
+    renderProjects();
+    $('projList').value = name;
+    toast('已儲存專案：' + name);
+  } catch (e) { toast('儲存失敗，瀏覽器空間可能不足'); }
+});
+$('projLoad').addEventListener('click', () => {
+  const name = $('projList').value;
+  const projects = loadProjects();
+  if (!name || !projects[name]) { toast('沒有可載入的專案'); return; }
+  pushHistory();
+  const s = JSON.parse(projects[name]);
+  parts = s.parts; selectedId = s.selectedId; counters = s.counters || {};
+  refreshAll();
+  toast('已載入專案：' + name);
+});
+$('projDelete').addEventListener('click', () => {
+  const name = $('projList').value;
+  const projects = loadProjects();
+  if (!name || !projects[name]) return;
+  delete projects[name];
+  localStorage.setItem(LS_PROJ, JSON.stringify(projects));
+  renderProjects();
+  toast('已刪除專案：' + name);
+});
+window.addEventListener('resize', resizeCanvas);
+
+/* ----- 初始化 ----- */
+buildControls();
+if (!loadAutosave() || !parts.length) {
+  parts = [];
+  const p = newPart('cube');
+  p.pos = { x: 0, y: 0, z: 5 };
+  parts.push(p);
+  selectedId = p.id;
+}
+renderProjects();
+updateUndo();
+resizeCanvas();
+refreshAll();
+</script>
+</body>
+</html>
