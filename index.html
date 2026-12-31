@@ -126,7 +126,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:24px;border-radius:5px;
 <div>
   <section class="panel">
     <div class="panel-head"><span class="tag">01</span><h2>預覽</h2>
-      <span class="hint">拖曳旋轉 · 雙指/滾輪縮放</span></div>
+      <span class="hint">拖形體移動 · 拖空白旋轉 · 雙指/滾輪縮放</span></div>
     <div class="stage">
       <canvas id="view"></canvas>
       <span class="corner tl"></span><span class="corner tr"></span>
@@ -883,6 +883,7 @@ function draw() {
   const { eye, right, up } = cameraBasis();
   const scale = Math.min(W, H) / 330 * cam.zoom;
   const cx = W / 2, cy = H / 2 + H * 0.04;
+  lastView = { right, up, scale };
   const project = v => {
     const sx = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
     const sy = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
@@ -924,10 +925,11 @@ function draw() {
       const shade = 0.35 + 0.65 * Math.abs(nx * light[0] + ny * light[1] + nz * light[2]);
       const pts = t.map(project);
       faces.push({ pts, depth: (pts[0][2] + pts[1][2] + pts[2][2]) / 3,
-                   shade, op: p.op, sel: p.id === selectedId });
+                   shade, op: p.op, sel: p.id === selectedId, id: p.id });
     }
   }
   faces.sort((a, b) => a.depth - b.depth);
+  lastFaces = faces;
   for (const f of faces) {
     ctx.beginPath();
     ctx.moveTo(f.pts[0][0], f.pts[0][1]);
@@ -947,18 +949,89 @@ function draw() {
     if (f.sel) { ctx.strokeStyle = 'rgba(255,160,77,.35)'; ctx.lineWidth = 1; ctx.stroke(); }
   }
 }
-/* 拖曳旋轉 / 雙指縮放 / 滾輪 */
+/* 拖形體移動（X/Y 平面）/ 拖空白旋轉 / 雙指縮放 / 滾輪 */
+let lastView = null;
+let lastFaces = [];
 const pointers = new Map();
 let lastPinch = 0;
+let dragPart = null; // { id, startX, startY, origX, origY, moved, historyPushed }
+function canvasPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) * canvas.width / r.width,
+          (e.clientY - r.top) * canvas.height / r.height];
+}
+function hitPart(e) {
+  const [px, py] = canvasPoint(e);
+  // lastFaces 已依深度排序，最後畫的在最上面，從尾端找
+  for (let i = lastFaces.length - 1; i >= 0; i--) {
+    const t = lastFaces[i].pts;
+    const d = (t[1][1] - t[2][1]) * (t[0][0] - t[2][0]) +
+              (t[2][0] - t[1][0]) * (t[0][1] - t[2][1]);
+    if (!d) continue;
+    const a = ((t[1][1] - t[2][1]) * (px - t[2][0]) +
+               (t[2][0] - t[1][0]) * (py - t[2][1])) / d;
+    const b = ((t[2][1] - t[0][1]) * (px - t[2][0]) +
+               (t[0][0] - t[2][0]) * (py - t[2][1])) / d;
+    if (a >= 0 && b >= 0 && a + b <= 1) return lastFaces[i].id;
+  }
+  return null;
+}
+// 螢幕位移（CSS px）→ 世界 X/Y 位移（mm）：反解投影基底
+function screenDeltaToWorld(dsx, dsy) {
+  if (!lastView) return [0, 0];
+  const r = canvas.getBoundingClientRect();
+  const k = canvas.width / r.width / lastView.scale; // CSS px → mm 係數
+  const sx = dsx * k, sy = dsy * k;
+  const { right, up } = lastView;
+  // sx = dx*right[0] + dy*right[1]；sy = -(dx*up[0] + dy*up[1])
+  const det = -right[0] * up[1] + right[1] * up[0];
+  if (Math.abs(det) < 1e-6) return [0, 0];
+  return [(-up[1] * sx - right[1] * sy) / det,
+          (up[0] * sx + right[0] * sy) / det];
+}
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) {
+    const id = hitPart(e);
+    if (id) {
+      if (id !== selectedId) { selectedId = id; renderPartList(); }
+      const p = selected();
+      dragPart = { id, startX: e.clientX, startY: e.clientY,
+                   origX: p.pos.x, origY: p.pos.y, moved: false, historyPushed: false };
+      canvas.style.cursor = 'move';
+      draw();
+    }
+  } else {
+    dragPart = null; // 第二指加入 → 改為雙指縮放
+    lastPinch = 0;
+  }
 });
 canvas.addEventListener('pointermove', e => {
-  if (!pointers.has(e.pointerId)) return;
+  if (!pointers.has(e.pointerId)) {
+    // 桌機 hover：形體上顯示移動游標
+    if (e.pointerType === 'mouse') canvas.style.cursor = hitPart(e) ? 'move' : 'grab';
+    return;
+  }
   const prev = pointers.get(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 1) {
+  if (pointers.size === 1 && dragPart) {
+    const p = parts.find(x => x.id === dragPart.id);
+    if (!p) { dragPart = null; return; }
+    const [dx, dy] = screenDeltaToWorld(e.clientX - dragPart.startX,
+                                        e.clientY - dragPart.startY);
+    const snap = v => Math.round(v * 2) / 2; // 對齊 0.5 mm
+    const nx = Math.max(-125, Math.min(125, snap(dragPart.origX + dx)));
+    const ny = Math.max(-125, Math.min(125, snap(dragPart.origY + dy)));
+    if (nx !== p.pos.x || ny !== p.pos.y) {
+      if (!dragPart.historyPushed) { pushHistory(); dragPart.historyPushed = true; }
+      p.pos.x = nx; p.pos.y = ny; // Z 高度不變
+      dragPart.moved = true;
+      syncControls();
+      draw();
+      scheduleBoolean();
+    }
+  } else if (pointers.size === 1) {
     cam.az -= (e.clientX - prev.x) * 0.45;
     cam.el = Math.max(-85, Math.min(85, cam.el + (e.clientY - prev.y) * 0.45));
     draw();
@@ -972,7 +1045,15 @@ canvas.addEventListener('pointermove', e => {
     lastPinch = d;
   }
 });
-const endPointer = e => { pointers.delete(e.pointerId); if (pointers.size < 2) lastPinch = 0; };
+const endPointer = e => {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) lastPinch = 0;
+  if (dragPart && pointers.size === 0) {
+    if (dragPart.moved) { computeNow(); autosave(); }
+    dragPart = null;
+    canvas.style.cursor = 'grab';
+  }
+};
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('wheel', e => {
